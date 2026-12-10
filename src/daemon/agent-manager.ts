@@ -245,7 +245,7 @@ export class AgentManager {
         return {
           ok: false,
           code: 'DEDUPED',
-          message: `agent "${name}" is already running; .env/config changes are not applied to a running agent. Run "cortextos restart ${name}" to apply them.`,
+          message: `agent "${name}" is already running; .env/config changes are not applied to a running agent. Run "cortextos restart ${name}" to apply them. (Note: a restart does not change config.json.enabled - that boot flag is only ever set by a deliberate config.json edit.)`,
         };
       }
       return { ok: true };
@@ -286,7 +286,7 @@ export class AgentManager {
         console.log(`[agent-manager] ${name} already in registry (post-crash discovery overlap, expected). Queueing restart.`);
         this.pendingRestarts.add(name);
       } else {
-        console.log(`[agent-manager] ${name} already running; start request deduped. Restart required to apply .env/config changes.`);
+        console.log(`[agent-manager] ${name} already running; start request deduped. Restart required to apply .env/config changes. (Boot flag config.json.enabled is separate - a restart does not write it; set it via a deliberate config.json edit.)`);
       }
       return;
     }

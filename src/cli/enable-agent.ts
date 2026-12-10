@@ -1,6 +1,6 @@
 import { Command } from 'commander';
 import { existsSync, readFileSync, writeFileSync, mkdirSync } from 'fs';
-import { join } from 'path';
+import { join, dirname } from 'path';
 import { homedir } from 'os';
 import { IPCClient } from '../daemon/ipc-server.js';
 import { TelegramAPI, formatValidateError } from '../telegram/api.js';
@@ -119,6 +119,38 @@ function writeEnabledAgents(instanceId: string, agents: Record<string, any>): vo
   writeFileSync(path, JSON.stringify(agents, null, 2) + '\n', 'utf-8');
 }
 
+/**
+ * Half-state guard for `cortextos enable`. `enable` writes only the instance
+ * roster (enabled-agents.json); it deliberately never writes the agent's
+ * config.json. The daemon boot gate (discoverAndStart in agent-manager.ts)
+ * skips an agent whose config.json `enabled === false`, and it checks that
+ * per-agent flag BEFORE the roster, so a roster `true` cannot override it.
+ * Nothing in the codebase ever writes config.json.enabled=false, so a false is
+ * always a deliberate operator veto.
+ *
+ * Returns a warning string when enabling would leave a half-state (roster
+ * enabled + config.json.enabled === false), else null. READ-ONLY: it never
+ * writes config.json - a veto that survives automated re-enables is the whole
+ * point of the veto. A missing or unparseable config.json returns null (no veto
+ * is provable) and never throws.
+ */
+export function bootVetoWarning(agent: string, configPath: string): string | null {
+  try {
+    if (!existsSync(configPath)) return null;
+    const cfg = JSON.parse(readFileSync(configPath, 'utf-8'));
+    if (cfg && cfg.enabled === false) {
+      return `WARNING: "${agent}" is enabled in the roster (enabled-agents.json) but ` +
+        `config.json.enabled=false remains a per-agent BOOT VETO. The agent runs now, ` +
+        `but will NOT start after the next daemon restart. enable does not change ` +
+        `config.json by design (enabled:false is a deliberate veto). For a durable ` +
+        `re-enable, edit config.json and set enabled:true (or remove the key).`;
+    }
+  } catch {
+    // missing/unparseable config.json - no veto provable; stay silent, never throw
+  }
+  return null;
+}
+
 export const enableAgentCommand = new Command('enable')
   .argument('<agent>', 'Agent name to enable')
   .option('--instance <id>', 'Instance ID', 'default')
@@ -227,6 +259,14 @@ export const enableAgentCommand = new Command('enable')
       ...(options.org ? { org: options.org } : {}),
     };
     writeEnabledAgents(options.instance, agents);
+
+    // Half-state WARN (see bootVetoWarning): enable writes the instance roster
+    // only and deliberately never touches config.json. If config.json.enabled
+    // is an explicit false (a deliberate operator veto), the enable we just did
+    // is a half-state - the agent runs now but reverts OFF at the next daemon
+    // restart. Warn loudly; do NOT auto-clear the veto.
+    const vetoWarning = bootVetoWarning(agent, join(dirname(agentEnvPath), 'config.json'));
+    if (vetoWarning) console.error(vetoWarning);
 
     // Create per-agent state directories
     const ctxRoot = join(homedir(), '.cortextos', options.instance);
